@@ -1,0 +1,16 @@
+[
+  {
+    "id": "reporting-spec#csv-export",
+    "title": "CSV export",
+    "keywords": ["csv", "export", "download"],
+    "text": "Export every order matching the dashboard filters across all pages. Use only order_id, status, and total, in that order. Format totals to two decimal places.",
+    "columns": ["order_id", "status", "total"]
+  },
+  {
+    "id": "reporting-spec#order-date-range",
+    "title": "Order date range",
+    "keywords": ["date", "range", "timezone", "filter from"],
+    "text": "Interpret date inputs in the store time zone, Asia/Kolkata. Include orders on both the first and last selected dates. Either date may be left blank.",
+    "timeZone": "Asia/Kolkata"
+  }
+]

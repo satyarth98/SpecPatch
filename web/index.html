@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SpecPatch</title>
+<style>
+:root{color-scheme:dark;--bg:#10131a;--card:#191e29;--edge:#313a4c;--text:#f1f4fa;--muted:#aeb9cf;--accent:#b7f47f}
+*{box-sizing:border-box}body{margin:0;font:16px/1.6 "Inter",system-ui,sans-serif;background:var(--bg);color:var(--text)}main{max-width:1050px;margin:auto;padding:clamp(24px,5vw,64px)}
+header{display:flex;align-items:center;gap:12px;font-size:17px;font-weight:700;margin-bottom:38px}.mark{display:grid;place-items:center;width:32px;height:32px;border-radius:8px;background:var(--accent);color:#18270d;font:700 19px monospace}
+h1{font-size:clamp(35px,6vw,59px);line-height:1.06;letter-spacing:-.055em;margin:0 0 10px}h2{font-size:20px;margin:0 0 13px}h3{font-size:16px;margin:0 0 8px}p{margin:0 0 14px;color:var(--muted)}.intro{margin-bottom:29px}
+.card{background:var(--card);border:1px solid var(--edge);border-radius:16px;padding:22px;min-width:0}.grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px}
+label{display:block;margin-bottom:8px;font-weight:600}textarea,select,input{background:#10141d;border:1px solid #485570;border-radius:8px;color:var(--text);font:inherit;padding:10px}textarea{width:100%;resize:vertical;min-height:108px}
+button,a.download{font:600 14px/1.25 system-ui,sans-serif;border:1px solid #4b596f;background:#253043;color:var(--text);padding:10px 12px;border-radius:8px;cursor:pointer;text-decoration:none;display:inline-block}
+button.primary{background:var(--accent);color:#18270d;border-color:var(--accent);padding:12px 16px}button:disabled{cursor:wait;opacity:.6}.choices{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 18px}
+#preview a,#preview button{margin:8px 8px 0 0}table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-bottom:1px solid var(--edge);padding:7px 4px;text-align:left}
+#result{margin-top:16px}pre{white-space:pre;overflow:auto;background:#10141d;border:1px solid var(--edge);border-radius:8px;padding:12px;font-size:13px}small{color:var(--muted)}summary{cursor:pointer;color:var(--accent)}details{margin:12px 0}.result-section{margin-top:20px}.filters{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.filters input,.filters select{max-width:100%;font-size:14px}ol,ul{padding-left:23px}.pass{color:var(--accent)}.fail{color:#ffa79e}
+@media(max-width:740px){.grid{grid-template-columns:1fr}header{margin-bottom:25px}}
+</style>
+</head>
+<body>
+<main>
+<header><span class="mark" aria-hidden="true">&gt;_</span> SpecPatch</header>
+<h1>From spec to tested code</h1>
+<p class="intro">Request a feature for the sample Orders app. See the requirements, tool calls, generated files, and test results.</p>
+<div class="grid">
+<section class="card">
+<form id="request-form">
+<label for="request">Feature request</label>
+<textarea id="request" maxlength="500" required>Add CSV export to the Orders dashboard and include tests.</textarea>
+<div class="choices">
+<button type="button" data-request="Add CSV export to the Orders dashboard and include tests.">CSV export</button>
+<button type="button" data-request="Add a date range filter to the Orders dashboard and include tests.">Date range</button>
+<button type="button" data-request="Add CSV export and a date range filter to the Orders dashboard.">Both features</button>
+</div>
+<button type="submit" class="primary" id="run">Run workflow</button>
+</form>
+</section>
+<section class="card">
+<h2>Sample Orders</h2>
+<p>Fictional orders · Asia/Kolkata</p>
+<div id="preview">Loading orders…</div>
+</section>
+</div>
+<section class="card" id="result" aria-live="polite" hidden></section>
+</main>
+<script type="module">
+const request = document.querySelector("#request");
+const result = document.querySelector("#result");
+const run = document.querySelector("#run");
+const preview = document.querySelector("#preview");
+const filters = {status:"",start:"",end:"",page:1};
+let features = [];
+function node(tag, content, parent, attrs) {
+  const el = document.createElement(tag);
+  if (content !== undefined) el.textContent = content;
+  for (const [key,value] of Object.entries(attrs ?? {})) el.setAttribute(key,value);
+  parent.append(el);
+  return el;
+}
+function download(parent, name, content, type) {
+  const a = node("a",name,parent,{class:"download",download:name});
+  a.href = "data:" + type + "," + encodeURIComponent(content);
+}
+async function loadOrders() {
+  const query = new URLSearchParams({...filters, dates:String(features.includes("orders-date-filter.mjs"))});
+  const response = await fetch("/api/orders?" + query);
+  if (!response.ok) {
+    preview.replaceChildren();
+    node("p", (await response.json()).error ?? "Could not load orders.", preview);
+    return;
+  }
+  const state = await response.json();
+  preview.replaceChildren();
+  const inputs = node("div",undefined,preview,{class:"filters"});
+  const status = node("select",undefined,inputs,{"aria-label":"Order status"});
+  for (const value of ["","shipped","pending","delivered"]) node("option",value || "All statuses",status,{value});
+  status.value = filters.status;
+  status.onchange = () => {filters.status = status.value; filters.page = 1; refreshOrders();};
+  if (features.includes("orders-date-filter.mjs")) {
+    for (const name of ["start","end"]) {
+      const field = node("input",undefined,inputs,{type:"date", "aria-label":name === "start" ? "Start date" : "End date"});
+      field.value = filters[name];
+      field.onchange = () => {
+        if ((name === "start" && filters.end && field.value > filters.end) || (name === "end" && filters.start && field.value && field.value < filters.start)) {
+          field.setCustomValidity("The start date must precede the end date.");
+          field.reportValidity();
+          return;
+        }
+        field.setCustomValidity("");
+        filters[name] = field.value;
+        filters.page = 1;
+        refreshOrders();
+      };
+    }
+  }
+  const table = node("table",undefined,preview);
+  const heading = node("tr",undefined,node("thead",undefined,table));
+  for (const key of ["Order","Status","Total"]) node("th",key,heading,{scope:"col"});
+  const body = node("tbody",undefined,table);
+  for (const order of state.rows) {
+    const row = node("tr",undefined,body);
+    for (const value of [String(order.order_id),order.status,order.total.toFixed(2)]) node("td",value,row);
+  }
+  node("small",state.total + " matching · Page " + state.page + " of " + state.pages,preview);
+  const actions = node("div",undefined,preview);
+  for (const [label, offset] of [["Previous",-1],["Next",1]]) {
+    const button = node("button",label,actions,{type:"button"});
+    button.disabled = state.page + offset < 1 || state.page + offset > state.pages;
+    button.onclick = () => {filters.page += offset; refreshOrders();};
+  }
+  if (features.includes("orders-export.mjs")) {
+    const link = node("a","Export CSV",actions,{class:"download",download:"orders.csv"});
+    link.href = "/api/orders.csv?" + query;
+  }
+}
+function refreshOrders() {
+  return loadOrders().catch(() => {
+    preview.replaceChildren();
+    node("p","Could not load the sample orders.",preview);
+  });
+}
+for (const choice of document.querySelectorAll("[data-request]")) {
+  choice.onclick = () => {request.value = choice.dataset.request; request.focus();};
+}
+document.querySelector("#request-form").onsubmit = async event => {
+  event.preventDefault();
+  run.disabled = true;
+  result.hidden = false;
+  result.textContent = "Running the workflow…";
+  try {
+    const response = await fetch("/api/runs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({request:request.value})});
+    const report = await response.json();
+    if (!response.ok) throw Error(report.error);
+    result.replaceChildren();
+    if (!report.supported) {
+      node("p","Try a request for CSV export or a date range filter on the Orders dashboard.",result);
+      return;
+    }
+    node("h2","Workflow result",result);
+    const plan = node("ol",undefined,result);
+    for (const step of report.plan.steps) node("li",step,plan);
+    const trace = node("details",undefined,result);
+    node("summary","MCP tool calls and source",trace);
+    node("pre",report.trace.map(call => call.name + "(" + JSON.stringify(call.args) + ")").join("\n") + "\n\n" + report.source,trace);
+    for (const spec of report.plan.requirements) {
+      const wrap = node("div",undefined,result,{class:"result-section"});
+      node("h3",spec.title,wrap);
+      node("p",spec.text,wrap);
+      node("small",spec.id,wrap);
+    }
+    for (const feature of report.features) {
+      const wrap = node("div",undefined,result,{class:"result-section"});
+      node("h3",feature.filename,wrap);
+      const list = node("ul",undefined,wrap);
+      for (const check of feature.checks) node("li",(check.pass ? "Pass · " : "Fail · ") + check.label,list,{class:check.pass ? "pass" : "fail"});
+      const code = node("details",undefined,wrap);
+      node("summary","View generated code",code);
+      node("pre",feature.code,code);
+      download(wrap,feature.filename,feature.code,"text/javascript");
+    }
+    features = [...new Set([...features,...report.features.filter(feature => feature.checks.every(check => check.pass)).map(feature => feature.filename)])];
+    await refreshOrders();
+  } catch (error) {
+    result.textContent = error.message || "The workflow failed.";
+  } finally {run.disabled = false;}
+};
+await refreshOrders();
+</script>
+</body>
+</html>
